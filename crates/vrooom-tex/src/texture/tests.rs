@@ -190,6 +190,12 @@ fn nearest_mip_ties_choose_lower_level_for_rgba8_and_bc1() {
             sample_2d_quad_resolved::<false>(
                 &img, &samp, uv.as_ptr(), uv.as_ptr(), core::ptr::null(), 0, out.as_mut_ptr(),
             );
+            let mut reference = [0.0; 16];
+            sample_2d_quad_resolved::<false>(
+                &img, &samp, uv.as_ptr(), uv.as_ptr(), [0.0;4].as_ptr(), SAMPLE_FLAG_BIAS, reference.as_mut_ptr(),
+            );
+            eprintln!("compressed={compressed} lod={lod}: no bias {:?} zero bias {:?}", &out[..8], &reference[..8]);
+            assert_eq!(out, reference, "zero bias changed mip selection");
             let red = if lod <= 0.5 { 1.0 } else { 0.0 };
             assert_eq!(&out[..4], &[red; 4], "compressed={compressed} lod={lod}");
             assert_eq!(&out[4..8], &[1.0 - red; 4]);

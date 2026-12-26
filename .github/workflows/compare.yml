@@ -1,0 +1,17 @@
+name: Compare mip selection
+on: push
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+      - run: |
+          cargo test -p vrooom-tex nearest_mip_ties -- --nocapture
+          git restore --source=HEAD~2 crates/vrooom-tex/src/texture/{scalar_ops,quad_fast}.rs
+          if cargo test -p vrooom-tex nearest_mip_ties -- --nocapture >out.log 2>&1; then exit 1; fi
+          cat out.log
+          grep 'zero bias changed mip selection' out.log
