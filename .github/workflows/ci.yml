@@ -16,9 +16,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [validation/nearest-sampler-paths]
   pull_request:
-    branches: [main]
+    branches: [validation/nearest-sampler-paths]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -130,7 +130,7 @@ jobs:
 
       - name: Build release ICD & generate manifest
         run: |
-          cargo build --release -p vrooom-icd
+          cargo build --workspace --release
           sed -e "s|@LIBRARY_PATH@|$PWD/target/release/libvulkan_vrooom.so|g" \
               -e "s|@API_VERSION@|1.4.369|g" \
               vrooom_icd.json.in > vrooom_icd_release.json
@@ -156,8 +156,33 @@ jobs:
 
       - name: Build & smoke-test hardened + perfetto ICD
         run: |
-          cargo build --release -p vrooom-icd --features hardened,perfetto
+          cargo build --workspace --release --features hardened,perfetto
           rm -f /tmp/vrooom_ci.pftrace
           VROOOM_TRACE_FILE=/tmp/vrooom_ci.pftrace ./scripts/run_vk_tests.sh --driver vrooom --suite local
           test -s /tmp/vrooom_ci.pftrace
           rm -f /tmp/vrooom_ci.pftrace
+
+  regression:
+    name: Verify each old rounding site fails independently
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: git submodule update --init --depth 1 third_party/Vulkan-Headers
+      - run: |
+          test_name=nearest_mip_ties_choose_lower_level_for_rgba8_and_bc1
+          cargo test -p vrooom-tex "$test_name" | tee /tmp/result
+          grep '1 passed' /tmp/result
+          for site in scalar_ops.rs:898 scalar_ops.rs:1080 quad_fast.rs:2015; do
+            file="crates/vrooom-tex/src/texture/${site%:*}"
+            line="${site#*:}"
+            grep 'nearest_mip_from_lod(lod, max_mip_idx)' <(sed -n "${line}p" "$file")
+            sed -i "${line}s/nearest_mip_from_lod(lod, max_mip_idx)/((lod + 0.5) as u32).min(max_mip_idx)/" "$file"
+            if cargo test -p vrooom-tex "$test_name" > /tmp/result 2>&1; then cat /tmp/result; exit 1; fi
+            cat /tmp/result
+            grep '0 passed; 1 failed' /tmp/result
+            git restore "$file"
+          done
