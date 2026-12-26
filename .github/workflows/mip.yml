@@ -1,0 +1,10 @@
+name: Mip regression
+on: push
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test -p vrooom-tex nearest_mip_ties
