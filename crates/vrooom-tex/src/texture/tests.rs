@@ -198,6 +198,90 @@ fn simd_srgb_ch_accuracy_and_roundtrip() {
 }
 
 #[test]
+fn nearest_mip_ties_choose_lower_level_for_rgba8_and_bc1() {
+    // Red 2x2 base level, green 1x1 mip. Each BC1 level takes one block.
+    let mut rgba = [[255u8, 0, 0, 255]; 5];
+    rgba[4] = [0, 255, 0, 255];
+    let mut bc = [0xf800u64.to_le(), 0x07e0u64.to_le()];
+    for compressed in [false, true] {
+        let mut img = DescriptorImageBinding::default();
+        img.width = 2;
+        img.height = 2;
+        img.depth = 1;
+        img.view_type = 1;
+        img.layer_count = 1;
+        img.mip_count = 2;
+        img.mip_strides[0] = 8;
+        if compressed {
+            img.ptr = bc.as_mut_ptr().cast();
+            img.size = 16;
+            img.format = crate::bc::VK_FORMAT_BC1_RGB_UNORM_BLOCK;
+            img.layout_kind = crate::abi::IMG_LAYOUT_BC;
+            img.block_w = 4;
+            img.block_h = 4;
+            img.bpp = 8;
+            img.mip_offsets[1] = 8;
+            img.mip_strides[1] = 8;
+        } else {
+            img.ptr = rgba.as_mut_ptr().cast();
+            img.size = 20;
+            img.format = VK_FORMAT_R8G8B8A8_UNORM;
+            img.bpp = 4;
+            img.mip_offsets[1] = 16;
+            img.mip_strides[1] = 4;
+        }
+        img.layer_stride = img.size;
+        let uv = [0.25; 4];
+        for (lod, red) in [(0.25, 1.0), (0.5, 1.0), (0.75, 0.0)] {
+            // Pin the LOD so the half-level tie is exact regardless of derivatives.
+            let mut samp = DescriptorSamplerBinding::default();
+            samp.min_lod = lod;
+            samp.max_lod = lod;
+            let sample = |flags| {
+                let mut out = [0.0; 16];
+                sample_2d_quad_resolved::<false>(
+                    &img,
+                    &samp,
+                    uv.as_ptr(),
+                    uv.as_ptr(),
+                    [0.0; 4].as_ptr(),
+                    flags,
+                    out.as_mut_ptr(),
+                );
+                out
+            };
+            // A zero bias forces per-lane sampling without changing the LOD.
+            let scalar = sample(SAMPLE_FLAG_BIAS);
+            assert_eq!(
+                &scalar[..4],
+                &[red; 4],
+                "scalar compressed={compressed} lod={lod}"
+            );
+            assert_eq!(&scalar[4..8], &[1.0 - red; 4]);
+            assert_eq!(sample(0), scalar, "quad compressed={compressed} lod={lod}");
+
+            if compressed {
+                let mut req = TexWaveRequest {
+                    img: &img,
+                    samp: &samp,
+                    flags: 0,
+                    lane_count: 4,
+                    active_quad_mask: 1,
+                    lod_offset: 0.0,
+                    _pad0: 0,
+                    _pad: [0; 8],
+                    data: [[0.25; 64]; 4],
+                };
+                unsafe { select_wave_compressed_bc_8bit(false)(&mut req) };
+                for (channel, expected) in req.data.iter().zip(scalar.chunks_exact(4)) {
+                    assert_eq!(&channel[..4], expected, "BC1 wave lod={lod}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn simd_a2b10g10r10_wave_matches_scalar_reference() {
     let w = 8u32;
     let h = 8u32;
