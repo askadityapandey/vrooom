@@ -16,9 +16,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [validation/nearest-final]
   pull_request:
-    branches: [main]
+    branches: [validation/nearest-final]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -130,7 +130,7 @@ jobs:
 
       - name: Build release ICD & generate manifest
         run: |
-          cargo build --release -p vrooom-icd
+          cargo build --workspace --release
           sed -e "s|@LIBRARY_PATH@|$PWD/target/release/libvulkan_vrooom.so|g" \
               -e "s|@API_VERSION@|1.4.369|g" \
               vrooom_icd.json.in > vrooom_icd_release.json
@@ -156,7 +156,7 @@ jobs:
 
       - name: Build & smoke-test hardened + perfetto ICD
         run: |
-          cargo build --release -p vrooom-icd --features hardened,perfetto
+          cargo build --workspace --release --features hardened,perfetto
           rm -f /tmp/vrooom_ci.pftrace
           VROOOM_TRACE_FILE=/tmp/vrooom_ci.pftrace ./scripts/run_vk_tests.sh --driver vrooom --suite local
           test -s /tmp/vrooom_ci.pftrace
